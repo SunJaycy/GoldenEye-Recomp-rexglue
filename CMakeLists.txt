@@ -28,10 +28,14 @@ endif()
 
 # Graphics backend selection
 # D3D12: Windows only, ON by default.
-# Vulkan: Cross-platform, ON by default on Linux, OFF by default on Windows.
+# Vulkan: Cross-platform. ON by default on BOTH Windows and Linux so the host
+# can pick the backend at runtime per GPU vendor (AMD -> Vulkan, others ->
+# D3D12). AMD's D3D12 driver path times out / black-screens on this title
+# (see GoldenEye-Recomp issues #18/#21/#22); Vulkan is the working path there,
+# mirroring Xenia. Building both lets a single binary serve every GPU.
 if(WIN32)
     option(REXGLUE_USE_D3D12  "Enable D3D12 graphics backend" ON)
-    option(REXGLUE_USE_VULKAN "Enable Vulkan graphics backend" OFF)
+    option(REXGLUE_USE_VULKAN "Enable Vulkan graphics backend" ON)
 else()
     set(REXGLUE_USE_D3D12 OFF)
     option(REXGLUE_USE_VULKAN "Enable Vulkan graphics backend" ON)

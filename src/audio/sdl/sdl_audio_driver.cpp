@@ -25,6 +25,13 @@
 
 REXCVAR_DEFINE_BOOL(audio_mute, false, "Audio", "Mute audio output");
 
+// Master output gain applied to every mixed frame just before it reaches the
+// device. 1.0 = unity (no cost -- the scaling loop is skipped). Hot-reloadable
+// so the in-game volume slider takes effect immediately.
+REXCVAR_DEFINE_DOUBLE(master_volume, 1.0, "Audio",
+                      "Master output volume (0.0 = silent, 1.0 = full)")
+    .range(0.0, 1.0);
+
 namespace rex::audio::sdl {
 
 SDLAudioDriver::SDLAudioDriver(memory::Memory* memory, rex::thread::Semaphore* semaphore)
@@ -196,6 +203,15 @@ void SDLAudioDriver::SDLCallback(void* userdata, SDL_AudioStream* stream, int ad
           default:
             assert_unhandled_case(driver->sdl_device_channels_);
             break;
+        }
+        // Master volume: linear gain on the interleaved output, applied just
+        // before the frame reaches the device. Unity (1.0) is the common case
+        // and skips the loop entirely.
+        const float volume = static_cast<float>(std::clamp(REXCVAR_GET(master_volume), 0.0, 1.0));
+        if (volume != 1.0f) {
+          for (int i = 0; i < sample_count; ++i) {
+            data[i] *= volume;
+          }
         }
       }
       if (!SDL_PutAudioStreamData(stream, data, len)) {
