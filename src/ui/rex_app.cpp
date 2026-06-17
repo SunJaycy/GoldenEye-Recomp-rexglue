@@ -60,39 +60,47 @@
 #include <dxgi.h>
 #endif
 
-// Render backend selection. "auto" picks per GPU vendor at startup: AMD GPUs
-// use Vulkan (their D3D12 path times out / black-screens on this title --
-// GoldenEye-Recomp issues #18/#21/#22, same failure Xenia has on D3D12),
-// everything else uses D3D12. Force a backend with "d3d12" or "vulkan".
+// Render backend selection. "auto" defaults to Vulkan and only uses D3D12 on
+// confirmed NVIDIA GPUs -- D3D12 on this title black-screens / TDRs on AMD and
+// Intel Arc, and Linux/Steam Deck (Windows build under Proton) has no native
+// D3D12. Vulkan is the working path everywhere except NVIDIA Windows. Force a
+// backend with "d3d12" or "vulkan".
 // kRequiresRestart: the backend is built once at presentation setup, but the
 // in-game menu must be able to write the choice at runtime (it takes effect on
 // the next launch). kInitOnly would reject those post-init writes.
 REXCVAR_DEFINE_STRING(gpu, "auto", "GPU",
-                      "Render backend: auto (AMD->Vulkan, others->D3D12), d3d12, or vulkan")
+                      "Render backend: auto (NVIDIA->D3D12, all else->Vulkan), d3d12, or vulkan")
     .allowed({"auto", "d3d12", "vulkan"})
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
 namespace {
 #if defined(REX_PLATFORM_WINDOWS) && REX_HAS_D3D12 && REX_HAS_VULKAN
-// Read the primary hardware GPU's PCI vendor id via DXGI (loaded dynamically so
-// no link-time dependency is added and a missing dxgi.dll degrades gracefully).
-// 0x1002 = AMD. Returns true only when the first non-software adapter is AMD.
-bool PrimaryGpuIsAMD() {
+constexpr uint32_t kVendorNVIDIA = 0x10DEu;
+constexpr uint32_t kVendorAMD = 0x1002u;
+constexpr uint32_t kVendorIntel = 0x8086u;
+
+// PCI vendor id of the primary hardware GPU via DXGI (loaded dynamically so no
+// link-time dependency is added and a missing dxgi.dll degrades gracefully).
+// Returns 0 when it cannot be determined (no DXGI, only software adapters, etc.)
+// -- callers treat "unknown" as "not NVIDIA" and prefer Vulkan, which is the
+// safe path on this title (D3D12 black-screens / TDRs on AMD + Intel Arc; under
+// Proton the Windows build still hits this, so 0x1002 must route to Vulkan too).
+uint32_t PrimaryGpuVendorId() {
   HMODULE dxgi = ::LoadLibraryW(L"dxgi.dll");
   if (!dxgi) {
-    return false;
+    return 0u;
   }
   using CreateFactory1Fn = HRESULT(WINAPI*)(REFIID, void**);
   auto create_factory1 =
       reinterpret_cast<CreateFactory1Fn>(::GetProcAddress(dxgi, "CreateDXGIFactory1"));
-  bool is_amd = false;
+  uint32_t vendor = 0u;
   IDXGIFactory1* factory = nullptr;
   if (create_factory1 && SUCCEEDED(create_factory1(IID_PPV_ARGS(&factory))) && factory) {
     IDXGIAdapter1* adapter = nullptr;
     for (UINT i = 0; factory->EnumAdapters1(i, &adapter) == S_OK; ++i) {
       DXGI_ADAPTER_DESC1 desc;
       if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
-        is_amd = (desc.VendorId == 0x1002u);  // first hardware adapter decides
+        vendor = desc.VendorId;  // first hardware adapter decides
         adapter->Release();
         break;
       }
@@ -102,7 +110,7 @@ bool PrimaryGpuIsAMD() {
     factory->Release();
   }
   ::FreeLibrary(dxgi);
-  return is_amd;
+  return vendor;
 }
 #endif
 }  // namespace
@@ -344,10 +352,12 @@ bool ReXApp::ConstructRuntime(const PathConfig& paths) {
 
 bool ReXApp::SetupPresentation() {
 #if REX_HAS_D3D12 && REX_HAS_VULKAN
-  // Both backends compiled in -- choose per the `gpu` cvar. "auto" routes AMD
-  // GPUs to Vulkan (their D3D12 driver path times out / black-screens on this
-  // title; Vulkan is the working path, same as Xenia) and everyone else to
-  // D3D12. "d3d12"/"vulkan" force the choice.
+  // Both backends compiled in -- choose per the `gpu` cvar. "auto" defaults to
+  // Vulkan and only uses D3D12 when the GPU is confirmed NVIDIA: D3D12 on this
+  // title black-screens / TDRs on AMD and Intel Arc (issues #5/#18/#21/#22/#23/
+  // #25/#36/#44), and on Linux/Steam Deck (Windows build under Proton) there is
+  // no native D3D12 at all -- Vulkan is the working path everywhere except NVIDIA
+  // Windows, where D3D12 is preferred and well-tested. "d3d12"/"vulkan" force it.
   const std::string& gpu_pref = REXCVAR_GET(gpu);
   bool use_vulkan;
   if (gpu_pref == "vulkan") {
@@ -356,9 +366,12 @@ bool ReXApp::SetupPresentation() {
     use_vulkan = false;
   } else {
 #if defined(REX_PLATFORM_WINDOWS)
-    use_vulkan = PrimaryGpuIsAMD();
+    uint32_t vendor = PrimaryGpuVendorId();
+    use_vulkan = (vendor != kVendorNVIDIA);  // NVIDIA -> D3D12; all else -> Vulkan
+    REXLOG_INFO("Auto GPU backend: vendor=0x{:04X} -> {}", vendor,
+                use_vulkan ? "Vulkan" : "D3D12");
 #else
-    use_vulkan = false;
+    use_vulkan = true;  // Linux/macOS native: always Vulkan
 #endif
   }
   if (use_vulkan) {
