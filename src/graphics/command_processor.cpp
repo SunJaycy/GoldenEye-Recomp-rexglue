@@ -35,7 +35,11 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/user_module.h>
 
-REXCVAR_DEFINE_BOOL(vsync, true, "GPU", "Enable vertical sync");
+// GoldenEye: default OFF. SaveConfig only writes cvars that differ from their
+// default, so the default MUST match the game's shipped state (off) for the
+// in-menu toggle to persist in ge.toml (turning it ON now differs from default
+// -> written; turning it OFF == default -> not written but boots off anyway).
+REXCVAR_DEFINE_BOOL(vsync, false, "GPU", "Enable vertical sync");
 
 // GoldenEye GPU throttle. The game's GPU command-submit chain is self-feeding
 // (each command buffer's kickoff enqueues the next when replayed); under the

@@ -36,9 +36,13 @@ REXCVAR_DEFINE_STRING(trace_gpu_prefix, "", "GPU", "GPU trace file prefix");
 
 REXCVAR_DEFINE_BOOL(trace_gpu_stream, false, "GPU", "Enable GPU trace streaming");
 
+// Live-changeable: the swap path reads swap_post_effect_actual_ each present and
+// both FXAA pipelines are built at init, so switching is just a state swap. The
+// vsync worker re-applies this cvar each tick (SetDesiredSwapPostEffect no-ops
+// when unchanged), so menu changes take effect with no restart.
 REXCVAR_DEFINE_STRING(swap_post_effect, "none", "GPU", "Swap post effect: none, fxaa, fxaa_extreme")
     .allowed({"none", "fxaa", "fxaa_extreme"})
-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 REXCVAR_DEFINE_BOOL(store_shaders, true, "GPU",
                     "Store shaders persistently and load them when loading games to avoid "
@@ -168,6 +172,13 @@ X_STATUS GraphicsSystem::SetupGuestGpu(runtime::FunctionDispatcher* function_dis
         uint64_t no_vsync_interval_ticks = std::max(uint64_t(1), guest_tick_frequency / 1000);
         uint64_t last_frame_time = chrono::Clock::QueryGuestTickCount();
         while (vsync_worker_running_) {
+          // Live anti-aliasing: re-apply swap_post_effect each tick so the menu
+          // toggle takes effect without a restart. SetDesiredSwapPostEffect
+          // early-returns when unchanged, so this is cheap.
+          if (command_processor_) {
+            command_processor_->SetDesiredSwapPostEffect(
+                ParseSwapPostEffect(REXCVAR_GET(swap_post_effect)));
+          }
           uint64_t current_time = chrono::Clock::QueryGuestTickCount();
           // vsync on  -> lock to the guest video mode refresh rate.
           // vsync off -> honor max_fps (Hz), or run uncapped (~1kHz tick) at 0.
