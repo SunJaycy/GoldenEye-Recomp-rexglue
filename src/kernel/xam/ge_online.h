@@ -53,6 +53,7 @@ class OnlineClient {
   void RecvLoop();
   void HeartbeatLoop();
   void SendRegister(bool is_host);
+  void SendExtendedRegistration();
   bool SendRaw(const void* data, int len);
 
   std::mutex mutex_;
