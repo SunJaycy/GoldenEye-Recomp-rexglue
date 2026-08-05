@@ -9,6 +9,7 @@
 // instance gets a server-assigned VIRTUAL IP used as its peer identity.
 
 #pragma once
+#include <cstddef>
 #include <cstdint>
 
 namespace rex::kernel::xam::geonline {
@@ -17,6 +18,14 @@ constexpr uint32_t kMagic = 0x32304547;  // "GE02" (bumped: protocol w/ relay)
 constexpr uint16_t kServerPort = 31000;
 constexpr uint32_t kProtocolVersion = 2;
 constexpr uint32_t kSessionTimeoutSec = 15;
+constexpr size_t kBuildIdSize = 17;
+constexpr size_t kInviteCodeSize = 13;
+constexpr size_t kServerVersionSize = 16;
+
+constexpr uint32_t kServerCapabilityExtendedDirectory = 1u << 0;
+constexpr uint32_t kServerCapabilityPrivateLobbies = 1u << 1;
+constexpr uint32_t kServerCapabilityLivePlayerCounts = 1u << 2;
+constexpr uint8_t kLobbyFlagPrivate = 1u << 0;
 
 enum class MsgType : uint8_t {
   kRegister = 1,     // peer -> server: announce/refresh (host session OR just a peer)
@@ -27,6 +36,9 @@ enum class MsgType : uint8_t {
   kRegisterAck = 6,  // server -> peer: assigns virtual_ip (in session.virtual_ip)
   kRelay = 7,        // peer -> server: relay an inner game packet
   kRelayDeliver = 8, // server -> peer: a relayed inner game packet
+  kRegisterExtended = 9,
+  kQueryExtended = 10,
+  kListExtended = 11,
 };
 
 #pragma pack(push, 1)
@@ -76,6 +88,32 @@ struct RelayMsg {
   // uint8_t inner[inner_len] follows.
 };
 constexpr uint16_t kMaxInner = 1408;
+
+struct ExtendedSessionInfo {
+  SessionInfo session;
+  uint8_t flags;
+  char game_build[kBuildIdSize];
+  char asset_build[kBuildIdSize];
+  char runtime_build[kBuildIdSize];
+  char invite_code[kInviteCodeSize];
+};
+
+struct RegisterExtendedMsg {
+  MsgHeader hdr;
+  ExtendedSessionInfo session;
+};
+
+struct QueryExtendedMsg {
+  MsgHeader hdr;
+  char invite_code[kInviteCodeSize];
+};
+
+struct ListExtendedMsg {
+  MsgHeader hdr;
+  uint16_t count;
+  uint32_t server_capabilities;
+  char server_version[kServerVersionSize];
+};
 
 #pragma pack(pop)
 
