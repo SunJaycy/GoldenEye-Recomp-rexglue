@@ -26,6 +26,7 @@ constexpr size_t kRelayRegionSize = 16;
 constexpr uint32_t kServerCapabilityExtendedDirectory = 1u << 0;
 constexpr uint32_t kServerCapabilityPrivateLobbies = 1u << 1;
 constexpr uint32_t kServerCapabilityLivePlayerCounts = 1u << 2;
+constexpr uint32_t kServerCapabilityRelayRegistry = 1u << 3;
 constexpr uint8_t kLobbyFlagPrivate = 1u << 0;
 
 enum class MsgType : uint8_t {
