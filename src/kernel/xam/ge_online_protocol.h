@@ -1,8 +1,7 @@
 // GoldenEye recomp — online multiplayer wire protocol (CLIENT copy).
 //
-// MUST stay byte-identical to the server's copy at
-// C:\Users\jonat\Desktop\GoldeneyeServer\src\ge_net_protocol.h. Plain UDP,
-// little-endian, packed structs.
+// MUST stay byte-identical to GoldenEye-Recomp-Server/src/ge_net_protocol.h.
+// Plain UDP, little-endian, packed structs.
 //
 // Two jobs: (1) session DIRECTORY (hosts register, clients query), (2) packet
 // RELAY so emulated LAN broadcast/unicast crosses processes/machines. Each
@@ -21,6 +20,8 @@ constexpr uint32_t kSessionTimeoutSec = 15;
 constexpr size_t kBuildIdSize = 17;
 constexpr size_t kInviteCodeSize = 13;
 constexpr size_t kServerVersionSize = 16;
+constexpr size_t kRelayNameSize = 32;
+constexpr size_t kRelayRegionSize = 16;
 
 constexpr uint32_t kServerCapabilityExtendedDirectory = 1u << 0;
 constexpr uint32_t kServerCapabilityPrivateLobbies = 1u << 1;
@@ -28,17 +29,18 @@ constexpr uint32_t kServerCapabilityLivePlayerCounts = 1u << 2;
 constexpr uint8_t kLobbyFlagPrivate = 1u << 0;
 
 enum class MsgType : uint8_t {
-  kRegister = 1,     // peer -> server: announce/refresh (host session OR just a peer)
+  kRegister = 1,  // peer -> server: announce/refresh (host session OR just a peer)
   kUnregister = 2,
   kHeartbeat = 3,
-  kQuery = 4,        // client -> server: list advertised host sessions
-  kList = 5,         // server -> client
-  kRegisterAck = 6,  // server -> peer: assigns virtual_ip (in session.virtual_ip)
-  kRelay = 7,        // peer -> server: relay an inner game packet
-  kRelayDeliver = 8, // server -> peer: a relayed inner game packet
+  kQuery = 4,         // client -> server: list advertised host sessions
+  kList = 5,          // server -> client
+  kRegisterAck = 6,   // server -> peer: assigns virtual_ip (in session.virtual_ip)
+  kRelay = 7,         // peer -> server: relay an inner game packet
+  kRelayDeliver = 8,  // server -> peer: a relayed inner game packet
   kRegisterExtended = 9,
   kQueryExtended = 10,
   kListExtended = 11,
+  kRelayAnnounce = 12,
 };
 
 #pragma pack(push, 1)
@@ -82,8 +84,8 @@ struct ListMsg {
 // IP. inner_len bytes of opaque game data follow the header.
 struct RelayMsg {
   MsgHeader hdr;
-  uint32_t addr;        // dest vip (kRelay) or src vip (kRelayDeliver), host order
-  uint16_t src_port;    // sender's nominal game port
+  uint32_t addr;      // dest vip (kRelay) or src vip (kRelayDeliver), host order
+  uint16_t src_port;  // sender's nominal game port
   uint16_t inner_len;
   // uint8_t inner[inner_len] follows.
 };
@@ -115,6 +117,19 @@ struct ListExtendedMsg {
   char server_version[kServerVersionSize];
 };
 
+struct RelayAnnounceMsg {
+  MsgHeader hdr;
+  uint32_t server_capabilities;
+  uint16_t advertised_port;
+  uint16_t active_peers;
+  uint16_t active_lobbies;
+  char name[kRelayNameSize];
+  char region[kRelayRegionSize];
+  char server_version[kServerVersionSize];
+};
+
 #pragma pack(pop)
+
+static_assert(sizeof(RelayAnnounceMsg) == 83);
 
 }  // namespace rex::kernel::xam::geonline
