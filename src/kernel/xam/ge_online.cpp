@@ -18,6 +18,14 @@
 #include <ws2tcpip.h>
 #endif
 
+// Machine-readable marker used by the standalone launcher before it writes a
+// selected lobby to ge.toml. Exporting a function keeps the marker in release
+// builds and gives future launchers a stable capability probe without coupling
+// them to ReXGlue's internal C++ ABI.
+extern "C" __declspec(dllexport) const char* GeOnlineRuntimeCompatibility() {
+  return "GE_ONLINE_RUNTIME_COMPAT=1";
+}
+
 REXCVAR_DEFINE_BOOL(ge_online_enable, false, "Online",
                     "Route GoldenEye System Link multiplayer through the matchmaker/relay "
                     "(online play). Off = normal behaviour.")
@@ -31,6 +39,19 @@ REXCVAR_DEFINE_INT32(ge_online_port, rex::kernel::xam::geonline::kServerPort, "O
                      "Matchmaker/relay server UDP port (default 31000). Must match the port the "
                      "host started the server with. A 'host:port' typed into ge_online_server "
                      "overrides this.");
+
+REXCVAR_DEFINE_INT32(ge_online_target_vip, 0, "Online",
+                     "Optional relay virtual IP selected by an external lobby browser. When set, "
+                     "only that host's System Link discovery response is shown. Zero shows every "
+                     "host and preserves the original behavior.")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+REXCVAR_DEFINE_STRING(ge_online_lobby_name, "GoldenEye Lobby", "Online",
+                      "Public lobby name advertised when hosting a System Link game.");
+
+REXCVAR_DEFINE_INT32(ge_online_lobby_max_players, 4, "Online",
+                     "Maximum players advertised for a hosted GoldenEye lobby.")
+    .range(2, 4);
 
 namespace rex::kernel::xam {
 
@@ -198,12 +219,17 @@ void OnlineClient::RegisterHost(uint32_t gamemode, uint32_t map, uint8_t max_pla
   hosting_ = true;
   host_gamemode_ = gamemode;
   host_map_ = map;
-  host_max_ = max_players;
+  const int32_t configured_max = REXCVAR_GET(ge_online_lobby_max_players);
+  const std::string configured_name = REXCVAR_GET(ge_online_lobby_name);
+  host_max_ = static_cast<uint8_t>(configured_max);
   host_cur_ = cur_players;
-  std::strncpy(host_name_, name ? name : "GoldenEye", sizeof(host_name_) - 1);
+  const char* advertised_name = configured_name.empty() ? name : configured_name.c_str();
+  std::strncpy(host_name_, advertised_name ? advertised_name : "GoldenEye",
+               sizeof(host_name_) - 1);
+  host_name_[sizeof(host_name_) - 1] = '\0';
   SendRegister(true);
-  REXLOG_INFO("[ge-online] REGISTER host port={} mode={} {}/{}", game_port_, gamemode, cur_players,
-              max_players);
+  REXLOG_INFO("[ge-online] REGISTER host '{}' port={} mode={} {}/{}", host_name_, game_port_,
+              gamemode, cur_players, host_max_);
 }
 
 void OnlineClient::Unregister() {
@@ -280,6 +306,17 @@ void OnlineClient::RecvLoop() {
           uint16_t inner_len = rm->inner_len;
           if (inner_len > kMaxInner ||
               n < static_cast<int>(sizeof(RelayMsg)) + inner_len) {
+            break;
+          }
+          // The standalone launcher browses the directory itself, then writes
+          // the chosen host's virtual IP to ge.toml. Keep the game's native
+          // System Link browser and packet handling, but hide discovery replies
+          // from other hosts. Game traffic on port 1000 is deliberately not
+          // filtered because every player in the selected room must remain
+          // reachable after the match starts.
+          const int32_t target_vip = REXCVAR_GET(ge_online_target_vip);
+          if (rm->src_port == 1001 && target_vip != 0 &&
+              rm->addr != static_cast<uint32_t>(target_vip)) {
             break;
           }
           rex::system::XSocket* sock = nullptr;
